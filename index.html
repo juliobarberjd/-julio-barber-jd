@@ -787,7 +787,8 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   getFirestore, doc, setDoc, getDoc, collection, onSnapshot,
-  runTransaction, updateDoc, deleteDoc, writeBatch, query, where
+  runTransaction, updateDoc, deleteDoc, writeBatch, query, where,
+  getDocsFromServer, getDocFromServer
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* =========================================================
@@ -1196,24 +1197,64 @@ function onDatosActualizados(){
   }
 }
 
-// Las citas creadas antes de esta versión no tenían su casilla en
-// "ocupados". Cuando el barbero abre la app, se crean solas las que
-// falten (solo de hoy en adelante), para que los clientes vean esos
-// horarios como ocupados.
-const ocupadosEnCurso = new Set();
+// Revisión de las casillas de "ocupados" (solo en el panel del barbero):
+//  - Si una cita activa no tiene su casilla, la crea (citas viejas).
+//  - Si una casilla quedó sin cita activa (por ejemplo, una cita
+//    cancelada), la borra para que ese horario vuelva a estar libre.
+// Antes de tocar nada, confirma con el SERVIDOR de Firebase y no con
+// lo que hay en memoria, porque al cancelar los cambios llegan por
+// partes y la app podía confundirse y volver a bloquear la hora.
+let syncTimer = null;
+let syncEnCurso = false;
+let syncPendiente = false;
+
 function sincronizarOcupados(){
   if(!esBarbero() || !citasCargadas || !dataLoaded) return;
-  const hoy = todayStr();
-  const existentes = new Set(OCUPADOS.map(o => o.id));
-  CITAS.forEach(a => {
-    if(!a.date || a.date < hoy || !citaActiva(a)) return;
-    const id = slotId(a.date, a.minutes);
-    if(existentes.has(id) || ocupadosEnCurso.has(id)) return;
-    ocupadosEnCurso.add(id);
-    setDoc(doc(db, "ocupados", id), { date: a.date, minutes: Number(a.minutes) })
-      .catch(() => {})
-      .finally(() => ocupadosEnCurso.delete(id));
-  });
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(revisarOcupados, 2500); // espera a que termine de llegar todo
+}
+
+async function revisarOcupados(){
+  if(!esBarbero()) return;
+  if(syncEnCurso){ syncPendiente = true; return; }
+  syncEnCurso = true;
+  try{
+    const hoy = todayStr();
+    const activos = new Set(
+      CITAS.filter(a => a.date && a.date >= hoy && citaActiva(a)).map(a => slotId(a.date, a.minutes))
+    );
+    const existentes = new Set(OCUPADOS.map(o => o.id));
+    const revisar = new Set();
+    activos.forEach(id => { if(!existentes.has(id)) revisar.add(id); });
+    OCUPADOS.forEach(o => { if(o.date && o.date >= hoy && !activos.has(o.id)) revisar.add(o.id); });
+    for(const id of revisar){
+      await verificarCasilla(id);
+    }
+  }finally{
+    syncEnCurso = false;
+    if(syncPendiente){ syncPendiente = false; sincronizarOcupados(); }
+  }
+}
+
+async function verificarCasilla(id){
+  const partes = id.split("_");
+  const date = partes[0];
+  const minutes = Number(partes[1]);
+  if(!date || !Number.isFinite(minutes)) return;
+  const ref = doc(db, "ocupados", id);
+  try{
+    // Importante el orden: primero la casilla y después las citas.
+    const casilla = await getDocFromServer(ref);
+    const citas = await getDocsFromServer(query(
+      collection(db, "citas"), where("date", "==", date), where("minutes", "==", minutes)
+    ));
+    const hayActiva = citas.docs.some(d => d.data().status !== "cancelada");
+    if(hayActiva && !casilla.exists()){
+      await setDoc(ref, { date: date, minutes: minutes });
+    }else if(!hayActiva && casilla.exists()){
+      await deleteDoc(ref);
+    }
+  }catch(e){ /* sin conexión: se vuelve a intentar en la próxima revisión */ }
 }
 
 function setSyncStatus(state){

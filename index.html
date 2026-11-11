@@ -616,6 +616,7 @@
       </div>
       <input type="hidden" id="fecha" disabled>
       <div class="day-strip" id="stripCliente" role="group" aria-label="Días para reservar"></div>
+      <div class="small-note" id="notaAgenda" style="display:none; margin-top:0;"></div>
       <div id="diaInfo" class="day-note" style="display:none;"></div>
       <div id="cerradoMsg" class="closed-msg" style="display:none;"></div>
 
@@ -871,6 +872,42 @@ const SCHEDULE = {
   6: {blocks: [{start: 8*60, end: 13*60}, {start: 14*60, end: 22*60}]},
   // Domingo: 8:00am-1:00pm y 2:00pm-9:00pm
   0: {blocks: [{start: 8*60, end: 13*60}, {start: 14*60, end: 21*60}]},
+};
+
+/* =========================================================
+   TEMPORADA DE DICIEMBRE
+   ---------------------------------------------------------
+   1) APERTURA DE AGENDA: los clientes ven los días hasta "verHasta"
+      mientras no llegue la hora "abreEn" (hora de Colombia). Cuando
+      llega esa hora, los días siguientes aparecen solos.
+   2) HORARIOS ESPECIALES: en estas fechas se usan exactamente estas
+      horas, en vez del horario normal del día de la semana.
+   Para el próximo año, solo cambia las fechas de aquí.
+   ========================================================= */
+const APERTURAS_AGENDA = [
+  // Hasta el 15 dic a las 10:00 p.m. solo se puede reservar hasta el 15 de diciembre.
+  { verHasta: "2026-12-15", abreEn: "2026-12-15T22:00:00-05:00", avisar: true },
+  // Desde las 10:00 p.m. del 15 dic se abre hasta el 31 de diciembre.
+  { verHasta: "2026-12-31", abreEn: "2027-01-01T00:00:00-05:00" }
+];
+
+function h(hora, minutos){ return hora * 60 + (minutos || 0); }
+
+// Horario de diciembre (7:20 a.m. a 12:00 m. y 2:20 p.m. a 9:40 p.m.)
+const HORARIO_DICIEMBRE = [
+  h(7,20), h(8), h(8,40), h(9,20), h(10), h(10,40), h(11,20), h(12),
+  h(14,20), h(15), h(15,40), h(16,20), h(17), h(17,40), h(18,20), h(19), h(19,40), h(20,20), h(21), h(21,40)
+];
+// 31 de diciembre: igual, pero la última cita es a las 8:20 p.m.
+const HORARIO_31_DICIEMBRE = HORARIO_DICIEMBRE.filter(m => m <= h(20,20));
+
+const HORARIOS_ESPECIALES = {
+  "2026-12-22": HORARIO_DICIEMBRE,
+  "2026-12-23": HORARIO_DICIEMBRE,
+  "2026-12-24": HORARIO_DICIEMBRE,
+  "2026-12-29": HORARIO_DICIEMBRE,
+  "2026-12-30": HORARIO_DICIEMBRE,
+  "2026-12-31": HORARIO_31_DICIEMBRE
 };
 
 const DIAS = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
@@ -1303,6 +1340,7 @@ function shortDateLabel(dateStr){
 }
 
 function generateSlots(dateStr){
+  if(HORARIOS_ESPECIALES[dateStr]) return HORARIOS_ESPECIALES[dateStr].slice();
   const day = dateFromStr(dateStr).getDay();
   const sched = SCHEDULE[day];
   if(!sched) return [];
@@ -1561,7 +1599,14 @@ function renderClientDay(){
 
   diaInfo.style.display = "block";
   let horarioTexto = "sin horario";
-  if(sched){
+  const especial = HORARIOS_ESPECIALES[dateStr];
+  if(especial && especial.length){
+    horarioTexto = `horario especial, primera cita ${minutesToLabel(especial[0])} y última ${minutesToLabel(especial[especial.length - 1])}`;
+    const corte = especial.findIndex((m, i) => i > 0 && m - especial[i - 1] > STEP);
+    if(corte > 0){
+      horarioTexto += ` (descanso de ${minutesToLabel(especial[corte - 1] + STEP)} a ${minutesToLabel(especial[corte])})`;
+    }
+  }else if(sched){
     const primero = sched.blocks[0];
     const ultimo = sched.blocks[sched.blocks.length - 1];
     horarioTexto = `${minutesToLabel(primero.start)} a ${minutesToLabel(ultimo.end)}`;
@@ -1673,15 +1718,52 @@ const DIAS_VISIBLES = 31;
 const stripCliente = document.getElementById("stripCliente");
 const stripBarbero = document.getElementById("stripBarbero");
 
-function diasDelMes(){
+// Último día que el cliente puede ver, según las aperturas de agenda.
+function topeAgenda(){
+  const ahora = new Date();
+  let tope = null;
+  APERTURAS_AGENDA.forEach(r => {
+    if(ahora < new Date(r.abreEn) && (!tope || r.verHasta < tope)) tope = r.verHasta;
+  });
+  return tope;
+}
+
+// La próxima apertura que todavía está "tapando" días (para avisarle al cliente).
+function proximaApertura(){
+  const ahora = new Date();
+  const dias = diasDelMes(false);
+  const ultimoNormal = dias[dias.length - 1];
+  return APERTURAS_AGENDA
+    .filter(r => r.avisar && ahora < new Date(r.abreEn) && r.verHasta < ultimoNormal)
+    .sort((a, b) => a.verHasta.localeCompare(b.verHasta))[0] || null;
+}
+
+function diasDelMes(conTope){
   const base = dateFromStr(todayStr());
+  const tope = conTope ? topeAgenda() : null;
   const out = [];
   for(let i = 0; i < DIAS_VISIBLES; i++){
     const d = new Date(base);
     d.setDate(base.getDate() + i);
-    out.push(`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`);
+    const ds = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+    if(tope && ds > tope) break;
+    out.push(ds);
   }
   return out;
+}
+
+function renderNotaAgenda(){
+  const el = document.getElementById("notaAgenda");
+  const r = proximaApertura();
+  if(!r){ el.style.display = "none"; return; }
+  // Hora de Colombia (UTC-5 todo el año, sin cambio de horario).
+  const abreCo = new Date(new Date(r.abreEn).getTime() - 5 * 60 * 60 * 1000);
+  const hora = minutesToLabel(abreCo.getUTCHours() * 60 + abreCo.getUTCMinutes());
+  const siguiente = dateFromStr(r.verHasta);
+  siguiente.setDate(siguiente.getDate() + 1);
+  el.textContent = `📅 Los turnos desde el ${siguiente.getDate()} de ${MESES[siguiente.getMonth()]} se abren el ` +
+    `${abreCo.getUTCDate()} de ${MESES[abreCo.getUTCMonth()]} a las ${hora}`;
+  el.style.display = "block";
 }
 
 function textoRangoMeses(dias){
@@ -1748,9 +1830,9 @@ function crearChip(dateStr, info, seleccionado, onPick){
 }
 
 // Redibuja una tira sin perder la posición a la que el usuario deslizó.
-function dibujarTira(contenedor, mesEl, seleccion, infoFn, onPick){
+function dibujarTira(contenedor, mesEl, seleccion, infoFn, onPick, conTope){
   const scroll = contenedor.scrollLeft;
-  const dias = diasDelMes();
+  const dias = diasDelMes(conTope);
   contenedor.innerHTML = "";
   dias.forEach(ds => contenedor.appendChild(crearChip(ds, infoFn(ds), ds === seleccion, onPick)));
   contenedor.scrollLeft = scroll;
@@ -1771,7 +1853,8 @@ function renderStripCliente(){
       const chip = stripCliente.querySelector(`[data-date="${dateStr}"]`);
       if(chip) centrarChip(stripCliente, chip);
       renderClientDay();
-    });
+    }, true);
+  renderNotaAgenda();
 }
 
 function renderStripBarbero(){

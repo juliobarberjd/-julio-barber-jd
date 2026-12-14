@@ -821,13 +821,17 @@ const MAX_CITAS_ACTIVAS = 0;
 //   nombre:  lo que ve el barbero en el panel y llega en los correos.
 //   titulo:  el encabezado que ve el cliente.
 //   precio:  en pesos, sin puntos.
+// Cambio de precios: las citas desde esta fecha se cobran con "precioNuevo".
+// Lo que cuenta es el DÍA DE LA CITA, no el día en que se reserva.
+const CAMBIO_PRECIOS = "2026-12-20";
+
 const SERVICIOS = [
   { id: "adulto",   icono: "✂️", titulo: "Corte de cabello para adultos", nombre: "Corte adulto sencillo",
-    precio: 20000, desc: "Sencillo" },
+    precio: 20000, precioNuevo: 22000, desc: "Sencillo" },
   { id: "completo", icono: "💈", titulo: "Corte de cabello para adultos", nombre: "Corte adulto completo",
-    precio: 23000, desc: "Incluye: barba + perfilado + mascarilla + cejas. Acabado completo y cuidado para tu imagen." },
+    precio: 23000, precioNuevo: 25000, desc: "Incluye: barba + perfilado + mascarilla + cejas. Acabado completo y cuidado para tu imagen." },
   { id: "ninos",    icono: "🧒", titulo: "Corte de cabello para niños",   nombre: "Corte de niño",
-    precio: 19000, desc: "Estilo, comodidad y atención especial para los más pequeños." }
+    precio: 19000, precioNuevo: 20000, desc: "Estilo, comodidad y atención especial para los más pequeños." }
 ];
 
 // ---- GALERÍA DE FOTOS ----
@@ -1510,12 +1514,28 @@ function formatoPesos(n){
   return "$" + String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
 
+// Precio del servicio para una fecha de cita (AAAA-MM-DD).
+function precioPara(sv, dateStr){
+  return (sv.precioNuevo && dateStr >= CAMBIO_PRECIOS) ? sv.precioNuevo : sv.precio;
+}
+
+function textoFechaCambio(){
+  const d = dateFromStr(CAMBIO_PRECIOS);
+  return `${d.getDate()} de ${MESES[d.getMonth()]}`;
+}
+
 function htmlServicio(sv){
+  const hoy = todayStr();
+  const actual = precioPara(sv, hoy);
+  const aviso = (sv.precioNuevo && hoy < CAMBIO_PRECIOS && sv.precioNuevo !== sv.precio)
+    ? `<div class="price-desc" style="color:var(--brass-bright); font-weight:700;">Desde el ${textoFechaCambio()}: ${formatoPesos(sv.precioNuevo)}</div>`
+    : "";
   return `<div class="price-icon" aria-hidden="true">${sv.icono}</div>
     <div class="price-info">
       <div class="price-title">${escapeHtml(sv.titulo)}</div>
-      <div class="price-amount">${formatoPesos(sv.precio)}</div>
+      <div class="price-amount">${formatoPesos(actual)}</div>
       <div class="price-desc">${escapeHtml(sv.desc)}</div>
+      ${aviso}
     </div>`;
 }
 
@@ -1531,7 +1551,7 @@ function renderServiciosOpciones(){
     const opt = document.createElement("label");
     opt.className = "serv-opt" + (selectedService && selectedService.id === sv.id ? " is-selected" : "");
     opt.innerHTML = `<input type="radio" name="servicio" value="${sv.id}" ${selectedService && selectedService.id === sv.id ? "checked" : ""}
-      aria-label="${escapeHtml(sv.nombre)}, ${formatoPesos(sv.precio)}">` + htmlServicio(sv);
+      aria-label="${escapeHtml(sv.nombre)}, ${formatoPesos(precioPara(sv, todayStr()))}">` + htmlServicio(sv);
     opt.querySelector("input").addEventListener("change", () => elegirServicio(sv));
     wrap.appendChild(opt);
   });
@@ -1614,7 +1634,8 @@ function renderClientDay(){
       horarioTexto += ` (descanso de ${minutesToLabel(sched.blocks[0].end)} a ${minutesToLabel(sched.blocks[1].start)})`;
     }
   }
-  diaInfo.textContent = `${prettyDate(dateStr)} · horario de atención: ${horarioTexto}`;
+  diaInfo.textContent = `${prettyDate(dateStr)} · horario de atención: ${horarioTexto}` +
+    (selectedService ? ` · Precio de tu servicio ese día: ${formatoPesos(precioPara(selectedService, dateStr))}` : "");
 
   const cerrado = diaCerrado(dateStr);
   if(cerrado){
@@ -1915,7 +1936,7 @@ btnReservar.addEventListener("click", () => {
     phone: celularInput.value.trim(),
     email: currentUser.email,
     service: selectedService.nombre,
-    price: selectedService.precio,
+    price: precioPara(selectedService, dateStr),
     status: "pendiente",
     createdAt: new Date().toISOString()
   };
@@ -2708,6 +2729,8 @@ function tickDelReloj(){
       filtroFechaCitas.value = hoy;
     }
     if(barberUnlocked) refreshBarberPanel();
+    renderListaPrecios();
+    renderServiciosOpciones();
   }
   renderAvisoCitas();
   renderStripCliente();

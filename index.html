@@ -618,6 +618,7 @@
       <div class="day-strip" id="stripCliente" role="group" aria-label="Días para reservar"></div>
       <div class="small-note" id="notaAgenda" style="display:none; margin-top:0;"></div>
       <div id="diaInfo" class="day-note" style="display:none;"></div>
+      <div id="precioUnicoMsg" class="day-note" style="display:none; border-style:solid; border-color:var(--brass); color:var(--brass-bright); font-weight:700; text-align:center; font-size:14px;"></div>
       <div id="cerradoMsg" class="closed-msg" style="display:none;"></div>
 
       <div id="slotsWrap" style="display:none;">
@@ -902,16 +903,18 @@ const HORARIO_DICIEMBRE = [
   h(7,20), h(8), h(8,40), h(9,20), h(10), h(10,40), h(11,20), h(12),
   h(14,20), h(15), h(15,40), h(16,20), h(17), h(17,40), h(18,20), h(19), h(19,40), h(20,20), h(21), h(21,40)
 ];
-// 31 de diciembre: igual, pero la última cita es a las 8:20 p.m.
-const HORARIO_31_DICIEMBRE = HORARIO_DICIEMBRE.filter(m => m <= h(20,20));
+// 24 y 31 de diciembre: desde las 6:00 a.m. hasta la última cita de las 10:20 p.m.
+const HORARIO_24_Y_31 = [
+  h(6), h(6,40), ...HORARIO_DICIEMBRE, h(22,20)
+];
 
 const HORARIOS_ESPECIALES = {
   "2026-12-22": HORARIO_DICIEMBRE,
   "2026-12-23": HORARIO_DICIEMBRE,
-  "2026-12-24": HORARIO_DICIEMBRE,
+  "2026-12-24": HORARIO_24_Y_31,
   "2026-12-29": HORARIO_DICIEMBRE,
   "2026-12-30": HORARIO_DICIEMBRE,
-  "2026-12-31": HORARIO_31_DICIEMBRE
+  "2026-12-31": HORARIO_24_Y_31
 };
 
 const DIAS = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
@@ -1515,7 +1518,14 @@ function formatoPesos(n){
 }
 
 // Precio del servicio para una fecha de cita (AAAA-MM-DD).
+// Días con precio único: TODOS los cortes valen lo mismo.
+const PRECIO_UNICO_DIA = {
+  "2026-12-24": 25000,
+  "2026-12-31": 25000
+};
+
 function precioPara(sv, dateStr){
+  if(PRECIO_UNICO_DIA[dateStr]) return PRECIO_UNICO_DIA[dateStr];
   return (sv.precioNuevo && dateStr >= CAMBIO_PRECIOS) ? sv.precioNuevo : sv.precio;
 }
 
@@ -1584,6 +1594,7 @@ function resetClientView(){
   slotsWrap.style.display = "none";
   diaInfo.style.display = "none";
   cerradoMsg.style.display = "none";
+  document.getElementById("precioUnicoMsg").style.display = "none";
   if(currentUser && currentProfile) applyProfileToForm();
   renderServiciosOpciones();
   renderStripCliente();
@@ -1599,8 +1610,15 @@ function renderClientDay(){
   slotsWrap.style.display = "none";
   diaInfo.style.display = "none";
   cerradoMsg.style.display = "none";
+  const precioUnicoMsg = document.getElementById("precioUnicoMsg");
+  precioUnicoMsg.style.display = "none";
 
   if(!dateStr) return;
+
+  if(PRECIO_UNICO_DIA[dateStr] && !diaCerrado(dateStr)){
+    precioUnicoMsg.textContent = `🎄 ${prettyDate(dateStr)}: todos los cortes valen ${formatoPesos(PRECIO_UNICO_DIA[dateStr])}`;
+    precioUnicoMsg.style.display = "block";
+  }
 
   if(dataError){
     diaInfo.style.display = "block";
@@ -1982,6 +2000,7 @@ btnReservar.addEventListener("click", () => {
       formWrap.style.display = "none";
       slotsWrap.style.display = "none";
       diaInfo.style.display = "none";
+      document.getElementById("precioUnicoMsg").style.display = "none";
       confirmCard.style.display = "block";
       confirmCard.scrollIntoView({behavior:"smooth", block:"start"});
 
